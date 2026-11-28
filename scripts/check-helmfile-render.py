@@ -56,6 +56,8 @@ def check(config, documents):
         solvers = issuer["spec"]["acme"]["solvers"]
         require(len(solvers) == 1, "Use one HTTP-01 ACME solver")
         require(solvers[0]["http01"]["ingress"].get("ingressClassName") == config["kong"]["ingressClass"], "Use Kong for HTTP-01 certificate validation")
+        require(solvers[0]["http01"]["ingress"].get("podTemplate", {}).get("spec", {}).get("tolerations") == config["tolerations"],
+                "The ACME solver pods must tolerate the bl-demeter node taints")
         annotations = solvers[0]["http01"]["ingress"]["ingressTemplate"]["metadata"].get("annotations", {})
         check_dns_ignore(annotations, "ACME solver")
     for network in ("mainnet", "preprod"):
@@ -73,6 +75,8 @@ def check(config, documents):
         targets = [doc for doc in services if doc["metadata"]["labels"].get("app.kubernetes.io/instance") == instance]
         require(len(targets) == 1, "Render one backend Service for " + network)
         check_service(targets[0], pod_labels)
+        require(apps[0]["spec"]["template"]["spec"].get("tolerations") == config["tolerations"],
+                "The backend pods must tolerate the bl-demeter node taints for " + network)
         containers = apps[0]["spec"]["template"]["spec"]["containers"]
         backend = [container for container in containers if container["name"] == "cardano-wallet-backend"]
         require(len(backend) == 1, "Missing backend container for " + network)

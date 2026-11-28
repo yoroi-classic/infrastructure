@@ -4,6 +4,8 @@ from pathlib import Path
 
 DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 LABEL_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?")
+# Every bl-demeter node carries this taint; pods without the toleration stay Pending.
+ARM64_TOLERATION = {"key": "kubernetes.io/arch", "operator": "Equal", "value": "arm64", "effect": "NoSchedule"}
 
 
 def require(condition, message):
@@ -33,6 +35,8 @@ def validate(config, complete=False, require_enabled=False, authenticated_projec
             if len(parts) == 2:
                 require(len(parts[0]) <= 253 and all(DNS_LABEL.fullmatch(x) for x in parts[0].split(".")), "Invalid Kong label prefix")
             require(LABEL_NAME.fullmatch(value), "Invalid Kong label value")
+        require(isinstance(config["tolerations"], list) and ARM64_TOLERATION in config["tolerations"],
+                "Tolerate the bl-demeter arm64 node taint")
         require(type(config["backendPort"]) is int and 0 < config["backendPort"] < 65536, "Set an integer backend port")
         require(re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", config["chart"]["version"]), "Pin a chart version")
         require(config["chart"]["source"] == "oci://ghcr.io/yoroi-classic/charts/cardano-wallet-backend", "Use the published backend chart")

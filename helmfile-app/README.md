@@ -119,6 +119,10 @@ published commit tag. Keep the chart and image pins explicit. Set
 `helmfile.enabled: true` only after the packages, deployer identity,
 namespaces, cluster permissions, and DNS records are ready.
 
+Every `bl-demeter` node is arm64 and tainted `kubernetes.io/arch=arm64:NoSchedule`.
+`helmfile.tolerations` is applied to the backend pods and the ACME HTTP-01
+solver pods, and the checks require both. The image must include linux/arm64.
+
 Both releases start with one replica and anonymous Koios access. Selecting
 Blockfrost requires an operator-managed Secret named by `existingSecret` in
 each namespace. The chart reads project IDs/tokens from Secret references; do

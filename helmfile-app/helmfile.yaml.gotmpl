@@ -29,6 +29,8 @@ releases:
         ingressClass: {{ $.Values.helmfile.kong.ingressClass | quote }}
         acmeEmail: {{ $.Values.helmfile.acme.email | quote }}
         acmeServer: {{ $.Values.helmfile.acme.server | quote }}
+        solverTolerations:
+{{ $.Values.helmfile.tolerations | toYaml | indent 10 }}
 
   - name: cardano-wallet-backend-{{ $network }}
     namespace: {{ $app.namespace | quote }}
@@ -56,6 +58,8 @@ releases:
           existingSecret: {{ $app.existingSecret | quote }}
         resources:
 {{ $.Values.helmfile.resources | toYaml | indent 10 }}
+        tolerations:
+{{ $.Values.helmfile.tolerations | toYaml | indent 10 }}
         ingress:
           enabled: true
           className: {{ $.Values.helmfile.kong.ingressClass | quote }}

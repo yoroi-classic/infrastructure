@@ -42,6 +42,9 @@ def write_values(directory, config):
     (directory / "helmfile-app/values.yaml").write_text(yaml.safe_dump({"helmfile": config}))
 
 
+TOLERATIONS = [{"key": "kubernetes.io/arch", "operator": "Equal", "value": "arm64", "effect": "NoSchedule"}]
+
+
 def rendered_fixture():
     """Minimal manifests for the boundary contract; actual chart rendering runs in CI."""
     documents = []
@@ -51,7 +54,7 @@ def rendered_fixture():
         labels = {"app.kubernetes.io/instance": "cardano-wallet-backend-" + network}
         documents.extend([
             {"kind": "Deployment", "metadata": {"labels": labels.copy()},
-             "spec": {"template": {"metadata": {"labels": labels.copy()}, "spec": {"containers": [
+             "spec": {"template": {"metadata": {"labels": labels.copy()}, "spec": {"tolerations": copy.deepcopy(TOLERATIONS), "containers": [
                  {"name": "cardano-wallet-backend", "env": [{"name": "TRUST_PROXY", "value": "single-hop"}]}]}}}},
             {"kind": "NetworkPolicy", "spec": {"podSelector": {"matchLabels": labels.copy()},
                 "policyTypes": ["Ingress"], "ingress": [{"from": [{
@@ -66,7 +69,8 @@ def rendered_fixture():
                  "rules": [{"host": "api.morrowwallet.com" if network == "mainnet" else "api-preprod.morrowwallet.com", "http": {"paths": [
                      {"path": "/", "pathType": "Prefix", "backend": {"service": {"name": "cardano-wallet-backend", "port": {"number": 80}}}}]}}]}},
             {"kind": "Issuer", "metadata": {"name": "morrowwallet-acme"}, "spec": {"acme": {"solvers": [
-                {"http01": {"ingress": {"ingressClassName": "kong", "ingressTemplate": {"metadata": {"annotations": ignore.copy()}}}}}]}}},
+                {"http01": {"ingress": {"ingressClassName": "kong", "ingressTemplate": {"metadata": {"annotations": ignore.copy()}},
+                                     "podTemplate": {"spec": {"tolerations": copy.deepcopy(TOLERATIONS)}}}}}]}}},
             {"kind": "Service", "metadata": {"name": "cardano-wallet-backend", "labels": labels.copy()},
              "spec": {"type": "ClusterIP", "selector": labels.copy(),
                       "ports": [{"port": 80, "targetPort": "http", "protocol": "TCP", "name": "http"}]}},
@@ -98,6 +102,24 @@ class RenderBoundary(unittest.TestCase):
                         policy["spec"]["policyTypes"] = ["Egress"]
                     with self.assertRaises(ValueError):
                         check_render.check(ready(), documents)
+
+    def test_backend_and_solver_pods_tolerate_the_node_taints(self):
+        self.assertEqual(ready()["tolerations"], TOLERATIONS)
+        for network in range(2):
+            for target in ("backend", "solver"):
+                for change in ("missing", "different"):
+                    with self.subTest(network=network, target=target, change=change):
+                        documents = rendered_fixture()
+                        if target == "backend":
+                            spec = documents[network * 6]["spec"]["template"]["spec"]
+                        else:
+                            spec = documents[network * 6 + 3]["spec"]["acme"]["solvers"][0]["http01"]["ingress"]["podTemplate"]["spec"]
+                        if change == "missing":
+                            del spec["tolerations"]
+                        else:
+                            spec["tolerations"][0]["value"] = "amd64"
+                        with self.assertRaisesRegex(ValueError, "tolerate the bl-demeter node taints"):
+                            check_render.check(ready(), documents)
 
     def test_unlabeled_extra_routes_and_resources_are_rejected(self):
         for kind in ("Ingress", "Issuer", "Certificate", "ServiceAccount"):
@@ -254,6 +276,11 @@ class DeploymentGuards(unittest.TestCase):
             (("image", "tag"), "sha-" + "0" * 40),
             (("acme", "email"), "REPLACE_WITH_ACME_EMAIL"),
             (("backendPort",), True),
+            (("tolerations",), []),
+            (("tolerations",), "kubernetes.io/arch=arm64"),
+            (("tolerations",), [{}]),
+            (("tolerations",), [{**TOLERATIONS[0], "value": "amd64"}]),
+            (("tolerations",), [{**TOLERATIONS[0], "effect": "NoExecute"}]),
             (("deployments", "mainnet", "namespace"), "kong"),
             (("deployments", "mainnet", "hostname"), "api-preprod.morrowwallet.com"),
             (("deployments", "mainnet", "hostname"), "api.dmtr.demeter.run"),

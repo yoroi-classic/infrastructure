@@ -17,3 +17,7 @@ spec:
                 annotations:
                   external-dns.alpha.kubernetes.io/controller: ignore
                   external-dns.kubernetes.io/controller: ignore
+            podTemplate:
+              spec:
+                tolerations:
+{{ .Values.solverTolerations | toYaml | indent 18 }}

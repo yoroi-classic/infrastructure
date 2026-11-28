@@ -26,6 +26,13 @@ helmfile:
   acme:
     email: support@blinklabs.io
     server: https://acme-v02.api.letsencrypt.org/directory
+  # Every bl-demeter node is arm64 and tainted, so the backend and the ACME
+  # HTTP-01 solver pods must tolerate the taint to schedule.
+  tolerations:
+    - key: kubernetes.io/arch
+      operator: Equal
+      value: arm64
+      effect: NoSchedule
   resources:
     requests:
       cpu: 100m
