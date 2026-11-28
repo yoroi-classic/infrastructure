@@ -70,10 +70,14 @@ repository Actions variables:
 | `GCP_SERVICE_ACCOUNT_EMAIL` | Email address of the deployer service account |
 
 GitHub Actions authenticates through Workload Identity Federation; do not create
-or store a service-account JSON key. Configure the provider to trust this
-repository's `refs/heads/main` workflow identity and allow it to impersonate the
-designated deployer service account. The workflow fails before authentication
-if either variable is unset. The identity needs GKE cluster discovery access
+or store a service-account JSON key. This repository uses GitHub's immutable
+OIDC subject, which appends the owner and repository IDs to their names. The
+provider maps `google.subject` to the token subject, so the deployer service
+account's `roles/iam.workloadIdentityUser` binding must name exactly
+`repo:yoroi-classic@301338606/infrastructure@1436162365:ref:refs/heads/main`.
+The name-based form `repo:yoroi-classic/infrastructure:...` never matches.
+The workflow fails before authentication if either variable is unset. The
+identity needs GKE cluster discovery access
 (`roles/container.clusterViewer`). The identity also needs Kubernetes permissions to manage Helm
 releases and their Deployments, Services, ServiceAccounts, ConfigMaps, Ingresses,
 NetworkPolicies, and cert-manager Issuers/Certificates in `morrowwallet-mainnet`
