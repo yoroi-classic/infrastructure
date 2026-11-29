@@ -14,7 +14,7 @@ helmfile:
   image:
     repository: ghcr.io/yoroi-classic/cardano-wallet-backend
     # Full commit tag reported by publish-image.
-    tag: sha-08b8a34fdd96b95b7a89acc65ee9c7142bb5ba4f
+    tag: sha-3f960be1829b2511752c7a9307f6a22da54ba0e3
   backendPort: 3010
   kong:
     namespace: kong
