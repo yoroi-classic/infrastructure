@@ -13,6 +13,37 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def validate_label_key(key, message):
+    parts = key.split("/")
+    require(len(parts) <= 2 and LABEL_NAME.fullmatch(parts[-1]), message)
+    if len(parts) == 2:
+        require(len(parts[0]) <= 253 and all(DNS_LABEL.fullmatch(x) for x in parts[0].split(".")), message)
+
+
+def validate_toleration(toleration):
+    """Apply the Kubernetes Toleration field rules, so a typo fails here, not at apply."""
+    require(isinstance(toleration, dict), "Write each toleration as a mapping")
+    require(set(toleration) <= {"key", "operator", "value", "effect", "tolerationSeconds"}, "Use only Kubernetes toleration fields")
+    key = toleration.get("key", "")
+    operator = toleration.get("operator", "Equal")
+    value = toleration.get("value", "")
+    effect = toleration.get("effect", "")
+    require(all(isinstance(x, str) for x in (key, operator, value, effect)), "Use string toleration fields")
+    require(operator in {"Equal", "Exists"}, "Use the Equal or Exists toleration operator")
+    require(effect in {"", "NoSchedule", "PreferNoSchedule", "NoExecute"}, "Use a Kubernetes taint effect")
+    if key:
+        validate_label_key(key, "Invalid toleration key")
+    else:
+        require(operator == "Exists", "A toleration without a key must use Exists")
+    if operator == "Exists":
+        require(value == "", "An Exists toleration takes no value")
+    else:
+        require(value == "" or LABEL_NAME.fullmatch(value), "Invalid toleration value")
+    if "tolerationSeconds" in toleration:
+        require(type(toleration["tolerationSeconds"]) is int, "Use integer tolerationSeconds")
+        require(effect == "NoExecute", "tolerationSeconds applies only to NoExecute")
+
+
 def validate(config, complete=False, require_enabled=False, authenticated_project=None):
     require(isinstance(config, dict), "Add helmfile settings to helmfile-app/values.yaml")
     try:
@@ -37,6 +68,8 @@ def validate(config, complete=False, require_enabled=False, authenticated_projec
             require(LABEL_NAME.fullmatch(value), "Invalid Kong label value")
         require(isinstance(config["tolerations"], list) and ARM64_TOLERATION in config["tolerations"],
                 "Tolerate the bl-demeter arm64 node taint")
+        for toleration in config["tolerations"]:
+            validate_toleration(toleration)
         require(type(config["backendPort"]) is int and 0 < config["backendPort"] < 65536, "Set an integer backend port")
         require(re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", config["chart"]["version"]), "Pin a chart version")
         require(config["chart"]["source"] == "oci://ghcr.io/yoroi-classic/charts/cardano-wallet-backend", "Use the published backend chart")

@@ -254,6 +254,15 @@ class DeploymentGuards(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(config, complete=True, require_enabled=True)
 
+    def test_accept_well_formed_additional_tolerations(self):
+        config = ready()
+        config["tolerations"] += [
+            {"key": "dedicated", "operator": "Equal", "value": "backend", "effect": "NoSchedule"},
+            {"key": "node.kubernetes.io/unreachable", "operator": "Exists", "effect": "NoExecute", "tolerationSeconds": 30},
+            {"operator": "Exists"},
+        ]
+        validate(config, complete=True, require_enabled=True)
+
     def test_reject_unsafe_targets_and_settings(self):
         changes = [
             (("enabled",), False),
@@ -281,6 +290,15 @@ class DeploymentGuards(unittest.TestCase):
             (("tolerations",), [{}]),
             (("tolerations",), [{**TOLERATIONS[0], "value": "amd64"}]),
             (("tolerations",), [{**TOLERATIONS[0], "effect": "NoExecute"}]),
+            (("tolerations",), [*TOLERATIONS, "dedicated=backend:NoSchedule"]),
+            (("tolerations",), [*TOLERATIONS, {"key": "dedicated", "operator": "Exists", "efect": "NoSchedule"}]),
+            (("tolerations",), [*TOLERATIONS, {"key": "dedicated", "operator": "Equal", "value": 5}]),
+            (("tolerations",), [*TOLERATIONS, {"key": "dedicated", "operator": "In", "value": "backend"}]),
+            (("tolerations",), [*TOLERATIONS, {"key": "dedicated", "operator": "Exists", "value": "backend"}]),
+            (("tolerations",), [*TOLERATIONS, {"operator": "Equal", "value": "backend"}]),
+            (("tolerations",), [*TOLERATIONS, {"key": "dedicated", "effect": "NoRun"}]),
+            (("tolerations",), [*TOLERATIONS, {"key": "dedicated", "effect": "NoSchedule", "tolerationSeconds": 30}]),
+            (("tolerations",), [*TOLERATIONS, {"key": "dedicated", "effect": "NoExecute", "tolerationSeconds": True}]),
             (("deployments", "mainnet", "namespace"), "kong"),
             (("deployments", "mainnet", "hostname"), "api-preprod.morrowwallet.com"),
             (("deployments", "mainnet", "hostname"), "api.dmtr.demeter.run"),
