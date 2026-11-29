@@ -480,6 +480,20 @@ class GatewayPrerequisites(unittest.TestCase):
                        {"image": "mirror.gcr.io/library/kong:3.9"},
                        {"image": "kong:5000/attacker/proxy"},
                        {"image": "kong:3.9:extra"},
+                       # One near miss for each part of the official-image pattern.
+                       {"image": "evildocker.io/library/kong:3.9"},
+                       {"image": "docker.io.example.invalid/library/kong:3.9"},
+                       {"image": "docker.io/docker.io/library/kong:3.9"},
+                       {"image": "docker.io/library/nginx:1.27"},
+                       {"image": "library/kongx:3.9"},
+                       {"image": "library/library/kong:3.9"},
+                       {"image": "kongx:3.9"},
+                       {"image": "xkong:3.9"},
+                       {"image": "attacker/kong-gateway:3.9"},
+                       {"image": "kong:"},
+                       {"image": "kong:3.9@latest"},
+                       {"image": "kong@md5:" + "a" * 64},
+                       {"image": "kong@sha256:" + "A" * 64},
                        {"env": [{"name": "KONG_TRUSTED_IPS", "value": "127.0.0.1,::1,0.0.0.0/0"}]}):
             with self.subTest(change=change):
                 candidate = copy.deepcopy(proxy)
