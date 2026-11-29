@@ -14,8 +14,11 @@ The small `morrowwallet-policy` chart supplies the HTTP-01 Issuer and a
 NetworkPolicy admitting backend traffic only from the configured gateway pods
 in the `kong` namespace. Confirm `kong.podSelector` against the existing gateway
 labels; CI requires matching ready pods, and checks the gateway trust settings
-on both those pods and the pods the proxy Service selects. bl-demeter does not currently enforce
-NetworkPolicies, so the policy takes effect only once enforcement is enabled.
+on both those pods and the pods the proxy Service selects. Every pod the proxy
+Service selects must also carry the `kong.podSelector` labels, or the deploy
+stops. These checks run at deploy time; they don't watch Kong afterwards.
+bl-demeter does not currently enforce NetworkPolicies, so the policy takes
+effect only once enforcement is enabled.
 `backendPort` sets both the application port and the policy port (3010 for the
 pinned chart).
 

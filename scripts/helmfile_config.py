@@ -108,15 +108,20 @@ def write_github_env(config, path):
             output.write(key + "=" + value + "\n")
 
 
-def validate_gateway(pods):
+def validate_gateway(pods, required_labels=None):
     """Require an explicit environment override with the standard Kong entrypoint.
 
     Kubernetes explicit env overrides envFrom, and Kong env overrides kong.conf.
     Reject envFrom/custom entrypoints here rather than read shared credentials or
-    accept an unverified startup configuration.
+    accept an unverified startup configuration. With required_labels, every pod
+    must also carry those labels (the backend NetworkPolicy admits only them).
     """
     require(bool(pods.get("items")), "No Kong gateway pods matched")
     for pod in pods["items"]:
+        if required_labels:
+            labels = pod["metadata"].get("labels") or {}
+            require(all(labels.get(key) == value for key, value in required_labels.items()),
+                    "Every pod behind the Kong proxy Service must match kong.podSelector")
         containers = [c for c in pod["spec"]["containers"] if c["name"] == "proxy"]
         require(len(containers) == 1, "Expected the Kong chart's proxy container")
         proxy = containers[0]

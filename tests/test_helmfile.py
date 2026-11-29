@@ -412,6 +412,39 @@ class DeploymentGuards(unittest.TestCase):
 
 
 class GatewayPrerequisites(unittest.TestCase):
+    def test_required_labels_cover_every_pod(self):
+        def pod(labels):
+            return {"metadata": {"labels": labels}, "spec": {"containers": [{"name": "proxy", "image": "kong:3.9", "env": [
+                {"name": "KONG_TRUSTED_IPS", "value": "127.0.0.1,::1"}]}]}}
+        admitted = {"app.kubernetes.io/name": "gateway", "app.kubernetes.io/instance": "kong", "app.kubernetes.io/component": "app"}
+        def check(*pods):
+            return subprocess.run([sys.executable, str(ROOT / "scripts/check-kong.py"), "--require-labels",
+                                   "app.kubernetes.io/name=gateway,app.kubernetes.io/instance=kong"],
+                                  input=json.dumps({"items": list(pods)}), capture_output=True, text=True)
+        self.assertEqual(check(pod(admitted), pod(admitted)).returncode, 0)
+        for outsider in ({**admitted, "app.kubernetes.io/instance": "other"},
+                         {"app.kubernetes.io/name": "gateway"}, {}):
+            for pods in ((pod(admitted), pod(outsider)), (pod(outsider), pod(admitted))):
+                with self.subTest(outsider=outsider, outsider_first=pods[0]["metadata"]["labels"] is outsider):
+                    result = check(*pods)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("must match kong.podSelector", result.stderr)
+        unlabeled = pod({})
+        del unlabeled["metadata"]["labels"]
+        self.assertIn("must match kong.podSelector", check(unlabeled).stderr)
+        # Required labels add to the gateway checks; they don't replace them.
+        untrusted = pod(admitted)
+        untrusted["spec"]["containers"][0]["env"][0]["value"] = "0.0.0.0/0"
+        result = check(pod(admitted), untrusted)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Set gateway.env.trusted_ips", result.stderr)
+        for empty in ("", ","):
+            with self.subTest(require_labels=empty):
+                result = subprocess.run([sys.executable, str(ROOT / "scripts/check-kong.py"), "--require-labels", empty],
+                                        input=json.dumps({"items": [pod(admitted)]}), capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Kong prerequisite failed", result.stderr)
+
     def test_explicit_override_and_rejection_of_unverified_sources(self):
         proxy = {"name": "proxy", "image": "kong:3.9", "env": [
             {"name": "KONG_TRUSTED_IPS", "value": "127.0.0.1,::1"}]}
@@ -537,53 +570,69 @@ class DeploymentWorkflow(unittest.TestCase):
         self.assertNotIn("clusters describe", step["run"])
         for line in ("get ingressclass kong", "get crd issuers.cert-manager.io",
                      'wait pods -l "$KONG_POD_SELECTOR" --for=condition=Ready',
-                     'wait pods -l "$service_selector" --for=condition=Ready'):
+                     '--require-labels "$KONG_POD_SELECTOR"'):
             self.assertIn(line, step["run"])
-        trusted_ips = "127.0.0.1,::1"
-        service_selector = '{"app.kubernetes.io/name": "gateway", "app.kubernetes.io/component": "app"}'
+        name, component = "app.kubernetes.io/name", "app.kubernetes.io/component"
+        gateway = {name: "gateway", component: "app"}
+        canary = {name: "canary", component: "app"}
+        good, bad = "127.0.0.1,::1", "0.0.0.0/0"
+        def pod(labels, trusted=good, ready=True):
+            return {"labels": labels, "trusted": trusted, "ready": ready}
         cases = [
-            ("Local", trusted_ips, trusted_ips, service_selector, "2", None),
-            ("Cluster", trusted_ips, trusted_ips, service_selector, "2", "externalTrafficPolicy Local required"),
-            ("Local", "0.0.0.0/0", trusted_ips, service_selector, "2", "Kong prerequisite failed"),
-            # kong.podSelector matches a trusted pod, but the Service also routes to an untrusted one.
-            ("Local", trusted_ips, "0.0.0.0/0", service_selector, "2", "Kong prerequisite failed"),
-            ("Local", trusted_ips, trusted_ips, "{}", "2", "Kong proxy Service must select its gateway pods"),
-            # One of the two pods behind the Service falls outside kong.podSelector, so the policy would deny it.
-            ("Local", trusted_ips, trusted_ips, service_selector, "1", "must match kong.podSelector"),
+            ("Local", gateway, [pod(gateway)], None),
+            ("Cluster", gateway, [pod(gateway)], "externalTrafficPolicy Local required"),
+            ("Local", gateway, [pod(gateway, bad)], "Kong prerequisite failed"),
+            # The Service also selects a canary outside kong.podSelector, so the label check rejects it.
+            ("Local", {component: "app"}, [pod(gateway), pod(canary, bad)], "Kong prerequisite failed"),
+            ("Local", {component: "app"}, [pod(gateway), pod(canary)], "must match kong.podSelector"),
+            # A Service selector sharing kong.podSelector's key with another value selects only outsiders.
+            ("Local", {name: "other"}, [pod(gateway), pod({name: "other"})], "must match kong.podSelector"),
+            ("Local", {}, [pod(gateway)], "Kong proxy Service must select its gateway pods"),
+            ("Local", gateway, [pod(gateway), pod(gateway, ready=False)], "timed out waiting"),
+            # An unready kong.podSelector pod outside the Service selector still blocks the deploy.
+            ("Local", gateway, [pod(gateway), pod({name: "gateway", component: "admin"}, ready=False)], "timed out waiting"),
         ]
-        for policy, trusted, service_trusted, selector, admitted, expected_error in cases:
-            with self.subTest(policy=policy, trusted=trusted, service_trusted=service_trusted, selector=selector,
-                              admitted=admitted), tempfile.TemporaryDirectory() as name:
-                directory = Path(name)
+        for policy, selector, pods, expected_error in cases:
+            with self.subTest(policy=policy, selector=selector, pods=pods), tempfile.TemporaryDirectory() as directory_name:
+                directory = Path(directory_name)
                 (directory / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
                 kubectl = directory / "kubectl"
                 kubectl.write_text("#!" + sys.executable + "\n" + """
-import json, os, sys
+import json, os, re, sys
 args = sys.argv[1:]
+pods = json.loads(os.environ['TEST_PODS'])
+def selected():
+    selector = args[args.index('-l') + 1]
+    requirements = []
+    for item in selector.split(','):
+        match = re.fullmatch(r'([^=,!]+)=([^=,]*)', item)
+        if not match:
+            sys.exit('unsupported label selector: ' + selector)
+        requirements.append(match.groups())
+    return [p for p in pods if all(p['labels'].get(key) == value for key, value in requirements)]
 if 'service' in args:
     print(json.dumps({'metadata': {'name': 'kong-gateway-proxy'},
                       'spec': {'type': 'LoadBalancer', 'externalTrafficPolicy': os.environ['TEST_POLICY'],
                                'selector': json.loads(os.environ['TEST_SERVICE_SELECTOR'])},
                       'status': {'loadBalancer': {'ingress': [{'ip': '192.0.2.1'}]}}}))
+elif 'wait' in args:
+    matched = selected()
+    if not matched:
+        sys.exit('error: no matching resources found')
+    if not all(p['ready'] for p in matched):
+        sys.exit('error: timed out waiting for the condition')
 elif 'pods' in args and 'get' in args:
-    selector = args[args.index('-l') + 1]
-    configured = os.environ['KONG_POD_SELECTOR']
-    trusted = os.environ['TEST_TRUSTED' if selector == configured else 'TEST_SERVICE_TRUSTED']
+    matched = selected()
     if args[-1].startswith('go-template='):
-        if selector == configured:
-            print('1')
-        elif selector.endswith(',' + configured):
-            print(os.environ['TEST_ADMITTED'])
-        else:
-            print('2')
+        print(len(matched))
     else:
-        print(json.dumps({'items': [{'spec': {'containers': [{'name': 'proxy', 'image': 'kong:3.9',
-            'env': [{'name': 'KONG_TRUSTED_IPS', 'value': trusted}]}]}}]}))
+        print(json.dumps({'items': [{'metadata': {'labels': p['labels']},
+            'spec': {'containers': [{'name': 'proxy', 'image': 'kong:3.9',
+            'env': [{'name': 'KONG_TRUSTED_IPS', 'value': p['trusted']}]}]}} for p in matched]}))
 """)
                 kubectl.chmod(0o700)
-                result = self.run_step(step, directory, TEST_POLICY=policy, TEST_TRUSTED=trusted,
-                                       TEST_SERVICE_TRUSTED=service_trusted, TEST_SERVICE_SELECTOR=selector,
-                                       TEST_ADMITTED=admitted)
+                result = self.run_step(step, directory, TEST_POLICY=policy, TEST_SERVICE_SELECTOR=json.dumps(selector),
+                                       TEST_PODS=json.dumps(pods))
                 if expected_error is None:
                     self.assertEqual(result.returncode, 0, result.stderr)
                 else:
