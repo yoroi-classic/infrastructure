@@ -470,11 +470,34 @@ class GatewayPrerequisites(unittest.TestCase):
                        {"command": ["sh", "-c", "kong start"]},
                        {"args": ["--conf", "/custom.conf"]},
                        {"image": "dockerXio/library/kong:3.9"},
-                       {"image": "example.invalid/custom-kong:latest"}):
+                       {"image": "example.invalid/custom-kong:latest"},
+                       {"image": "kong:5000/attacker/proxy:1"},
+                       {"image": "attacker/kong:3.9"},
+                       {"image": "kong/kong-gateway-fork:3.9"},
+                       {"image": "kong@sha256:abc123"},
+                       {"image": "kong"},
+                       {"env": [{"name": "KONG_TRUSTED_IPS", "value": "127.0.0.1,::1,0.0.0.0/0"}]}):
             with self.subTest(change=change):
                 candidate = copy.deepcopy(proxy)
                 candidate.update(change)
-                self.assertNotEqual(check([candidate]).returncode, 0)
+                result = check([candidate])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Kong prerequisite failed", result.stderr)
+        # Exactly one proxy container per pod, whatever else the pod runs.
+        sidecar = {"name": "sidecar", "image": "example.invalid/sidecar:1"}
+        untrusted_proxy = copy.deepcopy(untrusted_second_pod)
+        for containers in ([sidecar], [copy.deepcopy(proxy), copy.deepcopy(proxy)],
+                           [untrusted_proxy, copy.deepcopy(proxy)], [copy.deepcopy(proxy), untrusted_proxy]):
+            with self.subTest(containers=[c["name"] for c in containers]):
+                result = subprocess.run([sys.executable, str(ROOT / "scripts/check-kong.py")],
+                                        input=json.dumps({"items": [{"spec": {"containers": containers}}]}),
+                                        capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Expected the Kong chart's proxy container", result.stderr)
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/check-kong.py")],
+                                input=json.dumps({"items": [{"spec": {"containers": [sidecar, copy.deepcopy(proxy)]}}]}),
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class DeploymentWorkflow(unittest.TestCase):
@@ -590,6 +613,7 @@ class DeploymentWorkflow(unittest.TestCase):
             # A Service selector sharing kong.podSelector's key with another value selects only outsiders.
             ("Local", {name: "other"}, [pod(gateway), pod({name: "other"})], "must match kong.podSelector"),
             ("Local", {}, [pod(gateway)], "Kong proxy Service must select its gateway pods"),
+            ("Local", {name: "other"}, [pod(gateway)], "No Kong gateway pods matched"),
             ("Local", gateway, [pod(gateway), pod(gateway, ready=False)], "timed out waiting"),
             # An unready kong.podSelector pod outside the Service selector still blocks the deploy.
             ("Local", gateway, [pod(gateway), pod({name: "gateway", component: "admin"}, ready=False)], "timed out waiting"),
