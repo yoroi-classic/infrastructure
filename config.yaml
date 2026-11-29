@@ -24,7 +24,7 @@ cloudflare:
         - name: morrowwallet.com
           zone_id: 34d83c655f7bd8dd6458e13697e2e536
           plan: free
-          # No DNS records exist yet; empty lists leave any later records unmanaged.
+          # Terraform manages only the records listed here; any others stay unmanaged.
           a_records:
             - name: api
               record_name: api.morrowwallet.com
