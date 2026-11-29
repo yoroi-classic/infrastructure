@@ -260,6 +260,7 @@ class DeploymentGuards(unittest.TestCase):
             {"key": "dedicated", "operator": "Equal", "value": "backend", "effect": "NoSchedule"},
             {"key": "node.kubernetes.io/unreachable", "operator": "Exists", "effect": "NoExecute", "tolerationSeconds": 30},
             {"operator": "Exists"},
+            {"key": "dedicated", "value": "backend", "effect": "NoSchedule"},
         ]
         validate(config, complete=True, require_enabled=True)
 
@@ -299,6 +300,11 @@ class DeploymentGuards(unittest.TestCase):
             (("tolerations",), [*TOLERATIONS, {"key": "dedicated", "effect": "NoRun"}]),
             (("tolerations",), [*TOLERATIONS, {"key": "dedicated", "effect": "NoSchedule", "tolerationSeconds": 30}]),
             (("tolerations",), [*TOLERATIONS, {"key": "dedicated", "effect": "NoExecute", "tolerationSeconds": True}]),
+            (("tolerations",), [*TOLERATIONS, {"key": "Example.com/dedicated", "operator": "Exists"}]),
+            (("tolerations",), [*TOLERATIONS, {"key": "dedicated", "operator": "Equal", "value": "back end"}]),
+            (("tolerations",), [*TOLERATIONS, {"effect": "NoSchedule"}]),
+            (("tolerations",), [*TOLERATIONS, {"key": 0, "operator": "Exists"}]),
+            (("tolerations",), [{"key": "dedicated", "operator": "Exists", "efect": "NoSchedule"}, *TOLERATIONS]),
             (("deployments", "mainnet", "namespace"), "kong"),
             (("deployments", "mainnet", "hostname"), "api-preprod.morrowwallet.com"),
             (("deployments", "mainnet", "hostname"), "api.dmtr.demeter.run"),
