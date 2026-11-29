@@ -24,8 +24,16 @@ cloudflare:
         - name: morrowwallet.com
           zone_id: 34d83c655f7bd8dd6458e13697e2e536
           plan: free
-          # No DNS records exist yet; empty lists leave any later records unmanaged.
-          a_records: []
+          # Terraform manages only the records listed here; any others stay unmanaged.
+          a_records:
+            - name: api
+              record_name: api.morrowwallet.com
+              content: 130.211.125.91
+              proxied: false
+            - name: api-preprod
+              record_name: api-preprod.morrowwallet.com
+              content: 130.211.125.91
+              proxied: false
           cname_records: []
           mx_records: []
           txt_records: []
@@ -67,7 +75,7 @@ sops:
             RTMreXBvK0xXQ0tOYkZ5ZEIyNndySDgKTjoHgekAk/KcmLyKUgk+jLeXkNyfW46K
             raEFwz6DIsxaOxxP+aVAaEyrMgB3kqwsl6Dqqf2HmGiShj6z0cIUMA==
             -----END AGE ENCRYPTED FILE-----
-    lastmodified: "2026-11-25T17:44:25Z"
-    mac: ENC[AES256_GCM,data:RIVL1j9vusPD3fB3dVA/zd2UYLYE1+S2111EjZLqIGX8Xps0TUtn6PyN/k494rV6Sqokh2QTxjUPPdMUiKIyg8qeG066bQ4UN9J8bf+BWC86XBXzYYvu85ukpPrxIrJkGmortI5o673Uxq1dW6n+obKOMdxfzOhMUOqXxjFg7DU=,iv:eiQ+QzgIBCGag1QNgjqZh72cjUELR14+5cPN0hC0hN4=,tag:ccJUaGZumR+Z4LHptoE+Qw==,type:str]
+    lastmodified: "2026-11-29T17:02:50Z"
+    mac: ENC[AES256_GCM,data:t817kF8CcTm1SRhEcTPFKWyHl7dMXBv3ycbU8IFy+OBp7llbxOVhLJooCbl4FyCt/Cb3P6VPHyyzAxPMBQUEVp/N/RYeQSRCE0s6BW7W0KPTE/MoDsDz8urCwSEt3C5bQFxTU78eL9gmegOZTkDUtTvC3e3/MxpG3s/sYqLhNKM=,iv:w9k8Fx6/cWbMC3O58XQzJQhgKchhoInF8RL/6LmIiAU=,tag:soGml8fY4XtTmJzi9YkA4A==,type:str]
     encrypted_regex: ^(auth|secret)$
     version: 3.11.0
