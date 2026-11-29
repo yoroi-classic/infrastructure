@@ -13,11 +13,11 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def validate_label_key(key, message):
+def validate_label_key(key, message, prefix_message=None):
     parts = key.split("/")
     require(len(parts) <= 2 and LABEL_NAME.fullmatch(parts[-1]), message)
     if len(parts) == 2:
-        require(len(parts[0]) <= 253 and all(DNS_LABEL.fullmatch(x) for x in parts[0].split(".")), message)
+        require(len(parts[0]) <= 253 and all(DNS_LABEL.fullmatch(x) for x in parts[0].split(".")), prefix_message or message)
 
 
 def validate_toleration(toleration):
@@ -61,10 +61,7 @@ def validate(config, complete=False, require_enabled=False, authenticated_projec
         require(isinstance(labels, dict) and bool(labels), "Set the Kong gateway pod selector")
         for key, value in labels.items():
             require(isinstance(key, str) and isinstance(value, str), "Use string Kong pod labels")
-            parts = key.split("/")
-            require(len(parts) <= 2 and LABEL_NAME.fullmatch(parts[-1]), "Invalid Kong label name")
-            if len(parts) == 2:
-                require(len(parts[0]) <= 253 and all(DNS_LABEL.fullmatch(x) for x in parts[0].split(".")), "Invalid Kong label prefix")
+            validate_label_key(key, "Invalid Kong label name", "Invalid Kong label prefix")
             require(LABEL_NAME.fullmatch(value), "Invalid Kong label value")
         require(isinstance(config["tolerations"], list) and ARM64_TOLERATION in config["tolerations"],
                 "Tolerate the bl-demeter arm64 node taint")
