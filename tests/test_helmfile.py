@@ -494,6 +494,11 @@ class GatewayPrerequisites(unittest.TestCase):
                        {"image": "kong:3.9@latest"},
                        {"image": "kong@md5:" + "a" * 64},
                        {"image": "kong@sha256:" + "A" * 64},
+                       {"image": "kongx/kong-gateway:3.9"},
+                       {"image": "xkong/kong-gateway:3.9"},
+                       {"image": "libraryx/kong:3.9"},
+                       {"image": "xlibrary/kong:3.9"},
+                       {"image": "docker.co/library/kong:3.9"},
                        {"env": [{"name": "KONG_TRUSTED_IPS", "value": "127.0.0.1,::1,0.0.0.0/0"}]}):
             with self.subTest(change=change):
                 candidate = copy.deepcopy(proxy)
