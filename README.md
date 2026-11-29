@@ -167,6 +167,6 @@ All backend values come from `config.yaml`.
 Blink Labs `bl-demeter` cluster. Kong terminates TLS; MorrowWallet DNS stays under
 this repository's Terraform configuration. Mainnet and preprod use separate
 namespaces. Deployment settings live in plain `helmfile-app/values.yaml`.
-While `helmfile.enabled` is true, merging a change under `helmfile-app/` or to
-the deployment workflows on `main` deploys it; see
+While `helmfile.enabled` is true, merging a change under `helmfile-app/`, to
+the deployment scripts, or to the deployment workflows on `main` deploys it; see
 [Settings](helmfile-app/README.md#settings).

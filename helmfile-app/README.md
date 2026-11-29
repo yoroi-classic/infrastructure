@@ -13,7 +13,8 @@ The application and ACME solver ingresses explicitly opt out of external-dns.
 The small `morrowwallet-policy` chart supplies the HTTP-01 Issuer and a
 NetworkPolicy admitting backend traffic only from the configured gateway pods
 in the `kong` namespace. Confirm `kong.podSelector` against the existing gateway
-labels; CI requires matching ready pods. bl-demeter does not currently enforce
+labels; CI requires matching ready pods, and checks the gateway trust settings
+on both those pods and the pods the proxy Service selects. bl-demeter does not currently enforce
 NetworkPolicies, so the policy takes effect only once enforcement is enabled.
 `backendPort` sets both the application port and the policy port (3010 for the
 pinned chart).
@@ -85,7 +86,10 @@ and `morrowwallet-preprod`. CI sets `HELM_DRIVER=configmap`, so release state
 uses ConfigMaps rather than Secrets. Do not grant the deployer direct Secret
 read/write access: provider Secrets are operator-managed, and cert-manager
 manages TLS Secrets. A deployer able to change workloads remains a trusted identity.
-The configured GKE project must match the project hosting the target cluster.
+The configured GKE project must match the project hosting the target cluster,
+and the deployer service account must belong to that project: before fetching
+cluster credentials, CI compares the project in the service account's email
+with `cluster.project`.
 
 Provision these namespaces and the identity's access through the owning
 infrastructure process tracked in

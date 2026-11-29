@@ -60,7 +60,7 @@ jobs:
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_SERVICE_ACCOUNT_EMAIL }}
-      - name: Verify the authenticated deployment project
+      - name: Verify the deployer service account project
         env:
           OPERATION: ${{ inputs.arguments }}
           AUTHENTICATED_PROJECT: ${{ steps.auth.outputs.project_id }}
@@ -88,6 +88,12 @@ jobs:
               select((.ip // "") != "" or (.hostname // "") != "")]} |
               if (.addresses | length) > 0 then . else error("Kong has no assigned load-balancer address") end end'
           kubectl --context "$GKE_CONTEXT" --namespace kong get pods -l "$KONG_POD_SELECTOR" -o json |
+            python3 scripts/check-kong.py
+          # Also check the pods the proxy Service actually routes to, which kong.podSelector may not cover.
+          service_selector=$(kubectl --context "$GKE_CONTEXT" --namespace kong get service "$KONG_PROXY_SERVICE" -o json |
+            jq -er '.spec.selector // {} | to_entries |
+              if length == 0 then error("Kong proxy Service must select its gateway pods") else map("\(.key)=\(.value)") | join(",") end')
+          kubectl --context "$GKE_CONTEXT" --namespace kong get pods -l "$service_selector" -o json |
             python3 scripts/check-kong.py
           count=$(kubectl --context "$GKE_CONTEXT" --namespace kong get pods -l "$KONG_POD_SELECTOR" -o 'go-template={{len .items}}')
           test "$count" -gt 0

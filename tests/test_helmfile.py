@@ -282,6 +282,11 @@ class DeploymentGuards(unittest.TestCase):
             (("kong", "ingressClass"), "traefik"),
             (("kong", "proxyService"), "replace-with-kong-proxy-service"),
             (("chart", "version"), ">=0.1.0"),
+            (("chart", "version"), "0.1.3 || >=0.1.0"),
+            (("image", "tag"), "sha-3f960be"),
+            (("kong", "podSelector"), {"app.kubernetes.io/name": "gateway,app.kubernetes.io/instance=other"}),
+            (("deployments", "mainnet", "namespace"), "morrowwallet-preprod"),
+            (("deployments", "mainnet", "existingSecret"), {"projectId": "not-a-secret-name"}),
             (("cluster", "context"), "default"),
             (("cluster", "name"), "another-cluster"),
             (("cluster", "location"), "us-east1"),
@@ -366,7 +371,7 @@ class DeploymentGuards(unittest.TestCase):
             self.assertIn("KONG_PROXY_SERVICE=kong-gateway-proxy\n", env.read_text())
             result = self.run_cli(ready(), "--authenticated-project", "another-project")
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("authenticated deployment identity", result.stderr)
+            self.assertIn("deployer service account's project", result.stderr)
         disabled = ready()
         disabled["enabled"] = False
         for options, allowed in (((), False), (("--operation", "apply"), False), (("--operation", "diff"), True)):
@@ -488,7 +493,7 @@ class DeploymentWorkflow(unittest.TestCase):
             self.assertNotIn("secrets", caller["jobs"]["helmfile"])
 
     def test_disabled_deployments_allow_diff_and_reject_apply(self):
-        for step_name in ("Prepare deployment configuration", "Verify the authenticated deployment project"):
+        for step_name in ("Prepare deployment configuration", "Verify the deployer service account project"):
             step = self.steps[step_name]
             self.assertIsNone(step.get("if"))
             self.assertFalse(step.get("continue-on-error", False))
@@ -530,13 +535,22 @@ class DeploymentWorkflow(unittest.TestCase):
         self.assertLess(self.order.index("Set up Google Cloud CLI"), self.order.index(step["name"]))
         self.assertLess(self.order.index(step["name"]), self.order.index("Run Helmfile"))
         self.assertNotIn("clusters describe", step["run"])
+        for line in ("get ingressclass kong", "get crd issuers.cert-manager.io",
+                     'wait pods -l "$KONG_POD_SELECTOR" --for=condition=Ready'):
+            self.assertIn(line, step["run"])
+        trusted_ips = "127.0.0.1,::1"
+        service_selector = '{"app.kubernetes.io/name": "gateway", "app.kubernetes.io/component": "app"}'
         cases = [
-            ("Local", "127.0.0.1,::1", None),
-            ("Cluster", "127.0.0.1,::1", "externalTrafficPolicy Local required"),
-            ("Local", "0.0.0.0/0", "Kong prerequisite failed"),
+            ("Local", trusted_ips, trusted_ips, service_selector, None),
+            ("Cluster", trusted_ips, trusted_ips, service_selector, "externalTrafficPolicy Local required"),
+            ("Local", "0.0.0.0/0", trusted_ips, service_selector, "Kong prerequisite failed"),
+            # kong.podSelector matches a trusted pod, but the Service also routes to an untrusted one.
+            ("Local", trusted_ips, "0.0.0.0/0", service_selector, "Kong prerequisite failed"),
+            ("Local", trusted_ips, trusted_ips, "{}", "Kong proxy Service must select its gateway pods"),
         ]
-        for policy, trusted, expected_error in cases:
-            with self.subTest(policy=policy, trusted=trusted), tempfile.TemporaryDirectory() as name:
+        for policy, trusted, service_trusted, selector, expected_error in cases:
+            with self.subTest(policy=policy, trusted=trusted, service_trusted=service_trusted, selector=selector), \
+                    tempfile.TemporaryDirectory() as name:
                 directory = Path(name)
                 (directory / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
                 kubectl = directory / "kubectl"
@@ -545,22 +559,33 @@ import json, os, sys
 args = sys.argv[1:]
 if 'service' in args:
     print(json.dumps({'metadata': {'name': 'kong-gateway-proxy'},
-                      'spec': {'type': 'LoadBalancer', 'externalTrafficPolicy': os.environ['TEST_POLICY']},
+                      'spec': {'type': 'LoadBalancer', 'externalTrafficPolicy': os.environ['TEST_POLICY'],
+                               'selector': json.loads(os.environ['TEST_SERVICE_SELECTOR'])},
                       'status': {'loadBalancer': {'ingress': [{'ip': '192.0.2.1'}]}}}))
 elif 'pods' in args and 'get' in args:
+    selector = args[args.index('-l') + 1]
+    trusted = os.environ['TEST_TRUSTED' if selector == os.environ['KONG_POD_SELECTOR'] else 'TEST_SERVICE_TRUSTED']
     if args[-1].startswith('go-template='):
         print('1')
     else:
         print(json.dumps({'items': [{'spec': {'containers': [{'name': 'proxy', 'image': 'kong:3.9',
-            'env': [{'name': 'KONG_TRUSTED_IPS', 'value': os.environ['TEST_TRUSTED']}]}]}}]}))
+            'env': [{'name': 'KONG_TRUSTED_IPS', 'value': trusted}]}]}}]}))
 """)
                 kubectl.chmod(0o700)
-                result = self.run_step(step, directory, TEST_POLICY=policy, TEST_TRUSTED=trusted)
+                result = self.run_step(step, directory, TEST_POLICY=policy, TEST_TRUSTED=trusted,
+                                       TEST_SERVICE_TRUSTED=service_trusted, TEST_SERVICE_SELECTOR=selector)
                 if expected_error is None:
                     self.assertEqual(result.returncode, 0, result.stderr)
                 else:
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(expected_error, result.stderr)
+
+    def test_every_apply_is_verified_after_the_operation(self):
+        step = self.steps["Check rollout and certificates"]
+        self.assertEqual(step["if"], "inputs.arguments == 'apply'")
+        self.assertFalse(step.get("continue-on-error", False))
+        self.assertLess(self.order.index("Run Helmfile"), self.order.index(step["name"]))
+        self.assertEqual(step["run"].strip(), "python3 scripts/verify-helmfile.py")
 
     def test_published_render_is_checked_before_the_operation(self):
         step = self.steps["Render and validate published charts"]
@@ -588,7 +613,7 @@ elif 'pods' in args and 'get' in args:
                     self.assertIn("Require single-hop", result.stderr)
 
     def test_identity_step_uses_authenticated_identity_in_its_command(self):
-        step = self.steps["Verify the authenticated deployment project"]
+        step = self.steps["Verify the deployer service account project"]
         self.assertEqual(step["env"]["AUTHENTICATED_PROJECT"], "${{ steps.auth.outputs.project_id }}")
         for authenticated, expected in (("test-deployment-project", 0), ("another-project", 1)):
             with self.subTest(authenticated=authenticated), tempfile.TemporaryDirectory() as name:
@@ -601,7 +626,7 @@ elif 'pods' in args and 'get' in args:
                     self.assertEqual(result.returncode, 0, result.stderr)
                 else:
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("authenticated deployment identity", result.stderr)
+                    self.assertIn("deployer service account's project", result.stderr)
 
 
 class DeployOnMerge(unittest.TestCase):
@@ -681,6 +706,11 @@ class EndpointVerification(unittest.TestCase):
                     verify.check_endpoint("mainnet", ready()["deployments"]["mainnet"], "/v1/status")
                 self.assertEqual(get.call_count, 1)
         with patch.object(verify, "urlopen", return_value=self.response(hostname="other.example")):
+            with self.assertRaisesRegex(ValueError, "Unexpected HTTPS"):
+                verify.check_endpoint("mainnet", ready()["deployments"]["mainnet"], "/health")
+        downgraded = self.response()
+        downgraded.url = "http://api.morrowwallet.com/health"
+        with patch.object(verify, "urlopen", return_value=downgraded):
             with self.assertRaisesRegex(ValueError, "Unexpected HTTPS"):
                 verify.check_endpoint("mainnet", ready()["deployments"]["mainnet"], "/health")
 

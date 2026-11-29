@@ -92,7 +92,7 @@ def validate(config, complete=False, require_enabled=False, authenticated_projec
             require(re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", cluster["project"]), "Set the GKE project")
             require(re.fullmatch(r"[^@\s]+@[^@\s]+[.][^@\s]+", config["acme"]["email"]), "Set the ACME contact email")
         if authenticated_project is not None:
-            require(bool(authenticated_project) and cluster["project"] == authenticated_project, "The configured project must match the authenticated deployment identity")
+            require(bool(authenticated_project) and cluster["project"] == authenticated_project, "The configured project must match the deployer service account's project")
     except (KeyError, TypeError) as error:
         raise ValueError("Missing or malformed Helmfile configuration: " + str(error)) from error
 
