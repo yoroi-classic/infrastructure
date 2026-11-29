@@ -536,21 +536,24 @@ class DeploymentWorkflow(unittest.TestCase):
         self.assertLess(self.order.index(step["name"]), self.order.index("Run Helmfile"))
         self.assertNotIn("clusters describe", step["run"])
         for line in ("get ingressclass kong", "get crd issuers.cert-manager.io",
-                     'wait pods -l "$KONG_POD_SELECTOR" --for=condition=Ready'):
+                     'wait pods -l "$KONG_POD_SELECTOR" --for=condition=Ready',
+                     'wait pods -l "$service_selector" --for=condition=Ready'):
             self.assertIn(line, step["run"])
         trusted_ips = "127.0.0.1,::1"
         service_selector = '{"app.kubernetes.io/name": "gateway", "app.kubernetes.io/component": "app"}'
         cases = [
-            ("Local", trusted_ips, trusted_ips, service_selector, None),
-            ("Cluster", trusted_ips, trusted_ips, service_selector, "externalTrafficPolicy Local required"),
-            ("Local", "0.0.0.0/0", trusted_ips, service_selector, "Kong prerequisite failed"),
+            ("Local", trusted_ips, trusted_ips, service_selector, "2", None),
+            ("Cluster", trusted_ips, trusted_ips, service_selector, "2", "externalTrafficPolicy Local required"),
+            ("Local", "0.0.0.0/0", trusted_ips, service_selector, "2", "Kong prerequisite failed"),
             # kong.podSelector matches a trusted pod, but the Service also routes to an untrusted one.
-            ("Local", trusted_ips, "0.0.0.0/0", service_selector, "Kong prerequisite failed"),
-            ("Local", trusted_ips, trusted_ips, "{}", "Kong proxy Service must select its gateway pods"),
+            ("Local", trusted_ips, "0.0.0.0/0", service_selector, "2", "Kong prerequisite failed"),
+            ("Local", trusted_ips, trusted_ips, "{}", "2", "Kong proxy Service must select its gateway pods"),
+            # One of the two pods behind the Service falls outside kong.podSelector, so the policy would deny it.
+            ("Local", trusted_ips, trusted_ips, service_selector, "1", "must match kong.podSelector"),
         ]
-        for policy, trusted, service_trusted, selector, expected_error in cases:
-            with self.subTest(policy=policy, trusted=trusted, service_trusted=service_trusted, selector=selector), \
-                    tempfile.TemporaryDirectory() as name:
+        for policy, trusted, service_trusted, selector, admitted, expected_error in cases:
+            with self.subTest(policy=policy, trusted=trusted, service_trusted=service_trusted, selector=selector,
+                              admitted=admitted), tempfile.TemporaryDirectory() as name:
                 directory = Path(name)
                 (directory / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
                 kubectl = directory / "kubectl"
@@ -564,16 +567,23 @@ if 'service' in args:
                       'status': {'loadBalancer': {'ingress': [{'ip': '192.0.2.1'}]}}}))
 elif 'pods' in args and 'get' in args:
     selector = args[args.index('-l') + 1]
-    trusted = os.environ['TEST_TRUSTED' if selector == os.environ['KONG_POD_SELECTOR'] else 'TEST_SERVICE_TRUSTED']
+    configured = os.environ['KONG_POD_SELECTOR']
+    trusted = os.environ['TEST_TRUSTED' if selector == configured else 'TEST_SERVICE_TRUSTED']
     if args[-1].startswith('go-template='):
-        print('1')
+        if selector == configured:
+            print('1')
+        elif selector.endswith(',' + configured):
+            print(os.environ['TEST_ADMITTED'])
+        else:
+            print('2')
     else:
         print(json.dumps({'items': [{'spec': {'containers': [{'name': 'proxy', 'image': 'kong:3.9',
             'env': [{'name': 'KONG_TRUSTED_IPS', 'value': trusted}]}]}}]}))
 """)
                 kubectl.chmod(0o700)
                 result = self.run_step(step, directory, TEST_POLICY=policy, TEST_TRUSTED=trusted,
-                                       TEST_SERVICE_TRUSTED=service_trusted, TEST_SERVICE_SELECTOR=selector)
+                                       TEST_SERVICE_TRUSTED=service_trusted, TEST_SERVICE_SELECTOR=selector,
+                                       TEST_ADMITTED=admitted)
                 if expected_error is None:
                     self.assertEqual(result.returncode, 0, result.stderr)
                 else:

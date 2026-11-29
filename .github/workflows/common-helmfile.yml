@@ -95,6 +95,11 @@ jobs:
               if length == 0 then error("Kong proxy Service must select its gateway pods") else map("\(.key)=\(.value)") | join(",") end')
           kubectl --context "$GKE_CONTEXT" --namespace kong get pods -l "$service_selector" -o json |
             python3 scripts/check-kong.py
+          # The backend NetworkPolicy admits only kong.podSelector, so every pod behind the Service must match it.
+          service_pods=$(kubectl --context "$GKE_CONTEXT" --namespace kong get pods -l "$service_selector" -o 'go-template={{len .items}}')
+          admitted_pods=$(kubectl --context "$GKE_CONTEXT" --namespace kong get pods -l "$service_selector,$KONG_POD_SELECTOR" -o 'go-template={{len .items}}')
+          test "$service_pods" -eq "$admitted_pods" || { echo "Every pod behind the Kong proxy Service must match kong.podSelector" >&2; exit 1; }
+          kubectl --context "$GKE_CONTEXT" --namespace kong wait pods -l "$service_selector" --for=condition=Ready --timeout=60s
           count=$(kubectl --context "$GKE_CONTEXT" --namespace kong get pods -l "$KONG_POD_SELECTOR" -o 'go-template={{len .items}}')
           test "$count" -gt 0
           kubectl --context "$GKE_CONTEXT" --namespace kong wait pods -l "$KONG_POD_SELECTOR" --for=condition=Ready --timeout=60s
