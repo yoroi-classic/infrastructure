@@ -582,6 +582,8 @@ class DeploymentWorkflow(unittest.TestCase):
             ("Local", gateway, [pod(gateway)], None),
             ("Cluster", gateway, [pod(gateway)], "externalTrafficPolicy Local required"),
             ("Local", gateway, [pod(gateway, bad)], "Kong prerequisite failed"),
+            # An untrusted kong.podSelector pod outside the proxy Service: only the first check sees it.
+            ("Local", gateway, [pod(gateway), pod({name: "gateway", component: "admin"}, bad)], "Set gateway.env.trusted_ips"),
             # The Service also selects a canary outside kong.podSelector, so the label check rejects it.
             ("Local", {component: "app"}, [pod(gateway), pod(canary, bad)], "Kong prerequisite failed"),
             ("Local", {component: "app"}, [pod(gateway), pod(canary)], "must match kong.podSelector"),
