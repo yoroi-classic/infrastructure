@@ -1,8 +1,7 @@
 helmfile:
-  # Merging a change to this file on main deploys it. Keep false until the
-  # backend image is published, the deployer identity accepts main, and the
-  # API DNS records resolve to Kong.
-  enabled: false
+  # Merging a change to this file on main deploys it. Set false to stop
+  # deploying; that skips the job and leaves running releases in place.
+  enabled: true
   cluster:
     project: blinklabs-demeter
     name: dmtr-cluster
